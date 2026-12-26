@@ -4,14 +4,14 @@
  *
  * @package AMP-MIP
  * @author Holmesian
- * @version 0.8
+ * @version 0.8.1
  * @link https://holmesian.org/AMP-for-Typecho
  */
 if (!defined('__TYPECHO_ROOT_DIR__')) exit;
 
 class AMP_Plugin implements Typecho_Plugin_Interface
 {
-    public static $version = '0.8';
+    public static $version = '0.8.1';
 
     public static $cacheTable = 'pagecache';
 
@@ -63,7 +63,9 @@ class AMP_Plugin implements Typecho_Plugin_Interface
         }
 
 
-        $element = new Typecho_Widget_Helper_Form_Element_Text('cacheTime', null, '0', _t('缓存时间'), '单位：小时（设置成 0 表示关闭）<br> 此项为缓存过期时间，建议值 24。如果需要重建缓存，请点击 <a href="' . Helper::options()->index . '/clean_cache">删除所有缓存</a>');
+        $security = Typecho_Widget::widget('Widget_Security');
+        $cleanUrl = Helper::options()->index . '/clean_cache?_=' . $security->getToken('/clean_cache');
+        $element = new Typecho_Widget_Helper_Form_Element_Text('cacheTime', null, '0', _t('缓存时间'), '单位：小时（设置成 0 表示关闭）<br> 此项为缓存过期时间，建议值 24。如果需要重建缓存，请点击 <a href="' . $cleanUrl . '">删除所有缓存</a>');
         $form->addInput($element);
 
         $element = new Typecho_Widget_Helper_Form_Element_Text('baiduAPI', null, '', _t('快速收录接口'), '<a href="https://ziyuan.baidu.com/dailysubmit/index">打开页面后 快速收录 -> API提交 获取接口调用地址</a> <br>地址类似 http://data.zz.baidu.com/urls?site=https://holmesian.org/&token=xxxxxxx&type=daily ');
@@ -182,15 +184,14 @@ class AMP_Plugin implements Typecho_Plugin_Interface
         $sql=self::createTableByType($installDb->getAdapterName());
 
         if ($sql==false) {
-            return('[缓存]暂时只支持 MySQL 和 SQLite 数据库.');
+            return('[缓存]暂不支持该数据库类型：' . $installDb->getAdapterName());
         }
 
         $dataTableName = Typecho_Db::get()->getPrefix() . AMP_Plugin::$cacheTable;
 
         try {
-            $installDb->query("DROP TABLE IF EXISTS " . $dataTableName);
             $installDb->query($sql);
-            return ('缓存表创建成功！');
+            return ('缓存表就绪！');
         } catch (Typecho_Db_Exception $e) {
             return ('缓存表建立失败，错误代码：' . $e->getCode() . '|' . $e->getMessage());
         }
@@ -208,7 +209,7 @@ class AMP_Plugin implements Typecho_Plugin_Interface
 
         switch ($databaseType) {
             case 'Mysql':
-                $creatTableSql = sprintf("CREATE TABLE `%s` (
+                $creatTableSql = sprintf("CREATE TABLE IF NOT EXISTS `%s` (
                         `hash`     varchar(190) NOT NULL,
                         `cache`    longtext     NOT NULL,
                         `dateline` int(10)      NOT NULL DEFAULT '0',
@@ -218,7 +219,7 @@ class AMP_Plugin implements Typecho_Plugin_Interface
                 break;
 
             case 'Mysqli':
-                $creatTableSql = sprintf("CREATE TABLE `%s` (
+                $creatTableSql = sprintf("CREATE TABLE IF NOT EXISTS `%s` (
                         `hash`     varchar(190) NOT NULL,
                         `cache`    longtext     NOT NULL,
                         `dateline` int(10)      NOT NULL DEFAULT '0',
@@ -228,7 +229,7 @@ class AMP_Plugin implements Typecho_Plugin_Interface
                 break;
 
             case 'Pdo_Mysql':
-                $creatTableSql = sprintf("CREATE TABLE `%s` (
+                $creatTableSql = sprintf("CREATE TABLE IF NOT EXISTS `%s` (
                         `hash`     varchar(190) NOT NULL,
                         `cache`    longtext     NOT NULL,
                         `dateline` int(10)      NOT NULL DEFAULT '0',
@@ -238,7 +239,7 @@ class AMP_Plugin implements Typecho_Plugin_Interface
                 break;
 
             case 'SQLite':
-                $creatTableSql = sprintf("CREATE TABLE %s (
+                $creatTableSql = sprintf("CREATE TABLE IF NOT EXISTS %s (
                 \"hash\" NOT NULL PRIMARY KEY,
                 \"cache\" text , 
                 \"dateline\" int(10) default '0' ,
@@ -249,7 +250,7 @@ class AMP_Plugin implements Typecho_Plugin_Interface
                 break;
 
             case 'Pdo_SQLite':
-                $creatTableSql = sprintf("CREATE TABLE %s (
+                $creatTableSql = sprintf("CREATE TABLE IF NOT EXISTS %s (
                 \"hash\" NOT NULL PRIMARY KEY,
                 \"cache\" text , 
                 \"dateline\" int(10) default '0' ,
@@ -260,11 +261,13 @@ class AMP_Plugin implements Typecho_Plugin_Interface
                 break;
 
             case 'Pgsql':
-                $creatTableSql = false;
-                break;
-
             case 'Pdo_Pgsql':
-                $creatTableSql = false;
+                $creatTableSql = sprintf('CREATE TABLE IF NOT EXISTS "%s" (
+                        "hash"     varchar(190) NOT NULL PRIMARY KEY,
+                        "cache"    text         NOT NULL,
+                        "dateline" bigint       NOT NULL DEFAULT 0,
+                        "expire"   integer      NOT NULL DEFAULT 0
+                        )', $dataTableName);
                 break;
 
             default:

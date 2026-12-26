@@ -1,26 +1,32 @@
 <?php
-error_reporting(E_ALL);
-include 'header.php';
-include 'menu.php';
-date_default_timezone_set('PRC');
-
-Typecho_Widget::widget('Widget_Notice')->set(_t('熊掌号已经下线'), 'success');
-
-
-
+if (!defined('__TYPECHO_ROOT_DIR__')) exit;
 
 $user = Typecho_Widget::widget('Widget_User');
 if (!$user->pass('administrator')) {
     die('未登录用户!');
 }
 
+$options = Helper::options();
+$security = Typecho_Widget::widget('Widget_Security');
+include 'header.php';
+include 'menu.php';
+date_default_timezone_set('PRC');
+
 if (isset($_GET['send'])) {
+    // CSRF 校验：表单提交需带 Typecho 安全令牌；自动翻页需来自本站后台
+    $token = isset($_POST['_']) ? (string)$_POST['_'] : '';
+    $referer = isset($_SERVER['HTTP_REFERER']) ? (string)$_SERVER['HTTP_REFERER'] : '';
+    $validToken = $token !== '' && hash_equals($security->getToken($options->adminUrl('extending.php?panel=AMP/Links.php&send=1')), $token);
+    $validReferer = $referer !== '' && strpos($referer, $options->index) === 0;
+    if (!$validToken && !$validReferer) {
+        throw new Typecho_Widget_Exception('请求校验失败，请刷新页面重试');
+    }
     $http = Typecho_Http_Client::get();
     $db = Typecho_Db::get();
 
     //URL分页
     if (isset($_GET['page'])) {
-        $page = (int)($_GET['page']);
+        $page = max(1, (int)($_GET['page']));
     } else {
         $page = 1;
     }
@@ -109,7 +115,7 @@ if (isset($_GET['send'])) {
             <?php
         } else {
             echo "<hr>错误提示：";
-            print_r($obj);
+            echo htmlspecialchars(print_r($obj, true), ENT_QUOTES, 'UTF-8');
             echo "<br>提交失败，请检查提交地址。如有必要，请将错误提示<a href='https://github.com/holmesian/Typecho-AMP/issues'>反馈给作者</a>";
         }
     } else {
@@ -128,6 +134,7 @@ if (isset($_GET['send'])) {
             <?php include 'page-title.php'; ?>
             <div class="row typecho-page-main" role="main">
                 <form action="<?php $options->adminUrl('extending.php?panel=AMP/Links.php&send=1'); ?>" method="POST">
+                    <input type="hidden" name="_" value="<?php echo $security->getToken($options->adminUrl('extending.php?panel=AMP/Links.php&send=1')); ?>">
                     <div class="operate" style="text-align: center;">
                         <select name="type" style="width:200px;text-align-last: center;">
                             <option value="amp">AMP</option>
@@ -142,13 +149,10 @@ if (isset($_GET['send'])) {
                         Pages），是谷歌的一项开放源代码计划，可在移动设备上快速加载的轻便型网页，旨在使网页在移动设备上快速加载并且看起来非常美观。选择该项为自动向百度提交AMP页面地址。</p>
                     <p>2.MIP(Mobile Instant Page -
                         移动网页加速器)，是一套应用于移动网页的开放性技术标准。通过提供MIP-HTML规范、MIP-JS运行环境以及MIP-Cache页面缓存系统，实现移动网页加速。选择该项为自动向百度提交页面地址。</p>
-                    <p>
-                        3.熊掌号（已下线），是百度熊掌号是内容和服务提供者入驻百度生态的实名账号。通过历史内容接口，每天可提交最多500万条有价值的内容，所提交内容会进入百度搜索统一处理流程。请先设置好APPID和TOKEN后再进行提交。</p>
-                    <p></p>
                     <p><b>如果因服务器环境无法自动提交</b>，可打开<a target="_blank"
-                                                   href="<?php print(Helper::options()->index . '/amp_sitemap.xml?txt=1'); ?>">AMP网址列表</a>、<a
+                                                   href="<?php echo htmlspecialchars($options->index . '/amp_sitemap.xml?txt=1', ENT_QUOTES, 'UTF-8'); ?>">AMP网址列表</a>、<a
                                 target="_blank"
-                                href="<?php print(Helper::options()->index . '/mip_sitemap.xml?txt=1'); ?>">MIP网址列表</a>，手动复制URL提交到百度站长后台。
+                                href="<?php echo htmlspecialchars($options->index . '/mip_sitemap.xml?txt=1', ENT_QUOTES, 'UTF-8'); ?>">MIP网址列表</a>，手动复制URL提交到百度站长后台。
                     </p>
                 </div>
 

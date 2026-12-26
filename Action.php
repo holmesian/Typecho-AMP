@@ -1,4 +1,5 @@
 <?php
+if (!defined('__TYPECHO_ROOT_DIR__')) exit;
 
 class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
 {
@@ -18,6 +19,7 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
         $this->baseurl = Helper::options()->index;//获取首页地址，并进行协议无相关化处理
         $this->baseurl = str_replace("https://", "//", $this->baseurl);
         $this->baseurl = str_replace("http://", "//", $this->baseurl);
+        $this->version = AMP_Plugin::$version;
     }
 
     /**
@@ -115,10 +117,10 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
             throw new Typecho_Plugin_Exception(_t('受保护的文章或已删除。'), 404);
         }
         if (Helper::options()->plugin('AMP')->onlyForSpiders == 1) {//判断是否是对应的爬虫来访
-            $userAgent = strtolower($_SERVER['HTTP_USER_AGENT']);
-            $spider = strtolower('Baiduspider');
-            if (strpos($userAgent, $spider) == false) {//不是百度的蜘蛛
-                header("Location: {$this->article['permalink']}");
+            $userAgent = strtolower(isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : '');
+            if (strpos($userAgent, 'baiduspider') === false) {//不是百度的蜘蛛
+                header('Location: ' . $this->article['permalink'], true, 302);
+                exit;
             }
         }
 
@@ -174,8 +176,9 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
                     $article['text'] = substr($article['text'], 15);
                 }
             }
+            $article['isMarkdown'] = !empty($article['isMarkdown']);
             if ($article['isMarkdown']) {
-                $article['text'] = $html = Markdown::convert($article['text']);
+                $article['text'] = Markdown::convert($article['text']);
             }
             $article_data['article'][] = array(
                 'title' => $article['title'],
@@ -184,8 +187,10 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
             );
         }
         $arr = array('items' => $article_data);
-        header("Access-Control-Allow-Origin: *");
-        print(json_encode($arr));
+        header('Content-Type: application/json; charset=UTF-8');
+        // AMP Cache 会代理 amp-list 请求，需允许跨域读取该公开列表
+        header('Access-Control-Allow-Origin: *');
+        print(json_encode($arr, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
     }
 
 
@@ -197,7 +202,8 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
     {
 
         if (Helper::options()->plugin('AMP')->ampIndex == 0) {
-            header("Location: {$this->baseurl}");
+            header('Location: ' . Helper::options()->index, true, 302);
+            exit;
         }
         require_once('templates/AMPindex.php');
     }
@@ -219,11 +225,11 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
             throw new Typecho_Plugin_Exception(_t('受保护的文章或已删除。'), 404);
         }
         if (Helper::options()->plugin('AMP')->onlyForSpiders == 1) {//判断是否是对应的爬虫来访
-            $userAgent = strtolower($_SERVER['HTTP_USER_AGENT']);
-            $spider = strtolower('Googlebot');
-            $spider2 = strtolower('google-amphtml');
-            if (strpos($userAgent, $spider) == false or strpos($userAgent, $spider2) == false) {//不是Google的蜘蛛
-                header("Location: {$this->article['permalink']}");
+            $userAgent = strtolower(isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : '');
+            $isGoogle = (strpos($userAgent, 'googlebot') !== false || strpos($userAgent, 'google-amphtml') !== false);
+            if (!$isGoogle) {//既不是 Googlebot 也不是 AMP 验证爬虫
+                header('Location: ' . $this->article['permalink'], true, 302);
+                exit;
             }
         }
 
@@ -267,6 +273,11 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
         $user = Typecho_Widget::widget('Widget_User');
         if (!$user->pass('administrator')) {
             die('未登录用户!');
+        }
+        $security = Typecho_Widget::widget('Widget_Security');
+        $token = isset($_GET['_']) ? (string)$_GET['_'] : '';
+        if ($token === '' || !hash_equals($security->getToken('/clean_cache'), $token)) {
+            throw new Typecho_Widget_Exception('请求校验失败', 403);
         }
         $this->del('*');
         print('Clean all cache!');
@@ -385,7 +396,7 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
     {
         $article_src = $this->cacheDB->fetchRow($select);
 
-        if (count($article_src) > 0) {
+        if (is_array($article_src) && !empty($article_src)) {
             $article = Typecho_Widget::widget("Widget_Abstract_Contents")->push($article_src);
             
             // 修复由于 Widget_Abstract_Contents 无法正确初始化路由而导致 permalink 为空的问题
@@ -445,12 +456,18 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
         $sql = $db->select()->from('table.contents')
             ->where('table.contents.status = ?', 'publish')
             ->where('table.contents.type = ?', 'post')
-            ->where("table.contents.created <= {$thismoment}", 'post') //Fix 避免未达到时间的文章提前曝光
+            ->where('table.contents.created <= ?', $thismoment) //Fix 避免未达到时间的文章提前曝光
             ->where('table.contents.password IS NULL') //Fix 避免加密文章泄露
             ->order('table.contents.created', Typecho_Db::SORT_DESC);
         if ($page > 0 and $pageSize > 0) {
-            $countSql = clone $sql;
-            $this->_total = Typecho_Widget::widget('Widget_Abstract_Contents')->size($countSql);
+            // 独立计数查询：避免克隆带 ORDER BY 的 SQL 在 PostgreSQL 下触发 GROUP BY 错误
+            $countSql = $db->select(array('COUNT(*)' => 'num'))->from('table.contents')
+                ->where('table.contents.status = ?', 'publish')
+                ->where('table.contents.type = ?', 'post')
+                ->where('table.contents.created <= ?', $thismoment)
+                ->where('table.contents.password IS NULL');
+            $countRow = $db->fetchObject($countSql);
+            $this->_total = isset($countRow->num) ? (int)$countRow->num : 0;
             $sql = $sql->page($page, $pageSize);
         }
         $articles = $db->fetchAll($sql);
@@ -535,22 +552,13 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
     //获取图片尺寸
     private static function getSizeArr($img_url, $width = '700', $height = '400')
     {
-        try {//尝试获取图片尺寸
-            list($width, $height, $type, $attr) = @getimagesize($img_url);
-            $imgData = array(
-                'url' => $img_url,
-                'width' => $width,
-                'height' => $height,
-            );
-            return $imgData;
-        } catch (Exception $e) {//出问题 或 获取不到则使用默认尺寸
-            $imgData = array(
-                'url' => $img_url,
-                'width' => $width,
-                'height' => $height,
-            );
-            return $imgData;
-        }
+        // 尝试获取图片尺寸，失败时使用默认尺寸（getimagesize 失败返回 false 而非抛异常）
+        $size = @getimagesize($img_url);
+        return array(
+            'url' => $img_url,
+            'width' => is_array($size) ? $size[0] : $width,
+            'height' => is_array($size) ? $size[1] : $height,
+        );
     }
 
 
@@ -561,9 +569,10 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
         $text = $this->closeTags($text);
 
         $text = str_replace('<img', '<mip-img  layout="responsive" popup ', $text);
-        $text = str_replace('img>', 'mip-img>', $text);
+        $text = preg_replace('/<\/img>/i', '</mip-img>', $text);
         $text = str_replace('<!- toc end ->', '', $text);
-        $text = str_replace('<style', '<style mip-custom" ', $text);
+        // AMP/MIP 仅允许一个自定义 style 块，移除正文中的 style 标签
+        $text = preg_replace('/<style\b[^>]*>.*?<\/style>/is', '', $text);
         $text = str_replace('javascript:content_index_toggleToc()', '#', $text);
         $text = $this->stripHtmlTags(array('font', 'color', 'input', 'size'), $text, true);//清理指定HTML标签
         return $text;
@@ -580,8 +589,9 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
         $text = $this->closeTags($text);
 
         $text = str_replace('<img', '<amp-img  layout="responsive" ', $text);
-        $text = str_replace('img>', 'amp-img>', $text);
-        $text = str_replace('<style', '<style amp-custom" ', $text);
+        $text = preg_replace('/<\/img>/i', '</amp-img>', $text);
+        // AMP 仅允许一个 <style amp-custom>，移除正文中的 style 标签
+        $text = preg_replace('/<style\b[^>]*>.*?<\/style>/is', '', $text);
         $text = str_replace('<!- toc end ->', '', $text);
         $text = str_replace('javascript:content_index_toggleToc()', '#', $text);
         $text = $this->stripHtmlTags(array('font', 'color', 'input', 'size'), $text, true);//清理指定HTML标签
@@ -598,22 +608,18 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
         $html = preg_replace_callback(
             '(<img src="(.*?)")',
             function ($m) {
-                if (isset(parse_url($m[1])['host'])) {//Fix 相对路径与绝对路径附件的问题
-                    if (parse_url($m[1])['host'] == parse_url(Helper::options()->siteUrl)['host']) {
-                        $url = $_SERVER['DOCUMENT_ROOT'] . parse_url($m[1])['path'];
-                    } else {
-                        $url = $m[1];
-                    }
+                $host = parse_url($m[1], PHP_URL_HOST);
+                $siteHost = parse_url(Helper::options()->siteUrl, PHP_URL_HOST);
+                $docRoot = defined('__TYPECHO_ROOT_DIR__') ? __TYPECHO_ROOT_DIR__
+                    : (isset($_SERVER['DOCUMENT_ROOT']) ? $_SERVER['DOCUMENT_ROOT'] : '');
+                if ($host) {
+                    $url = ($host === $siteHost) ? rtrim($docRoot, '/') . parse_url($m[1], PHP_URL_PATH) : $m[1];
                 } else {
-                    $url = $_SERVER['DOCUMENT_ROOT'] . $m[1];
+                    $url = rtrim($docRoot, '/') . '/' . ltrim($m[1], '/');
                 }
-                list($width, $height, $type, $attr) = @getimagesize($url);
-                if (!isset($width)) {
-                    $width = '1200';
-                }
-                if (!isset($height)) {
-                    $height = '800';
-                }
+                $size = @getimagesize($url);
+                $width = is_array($size) ? $size[0] : '1200';
+                $height = is_array($size) ? $size[1] : '800';
                 return "<img width=\"{$width}\" height=\"{$height}\" src=\"{$m[1]}\"";
             },
             $html
@@ -654,23 +660,19 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
         //changefreq -> always、hourly、daily、weekly、monthly、yearly、never
         //priority -> 0.0优先级最低、1.0最高
         $root_url = Helper::options()->rootUrl;
-        if (isset($_GET['page'])) {//Sitemap分页
-
-            $page = $_GET['page'];
-        } else {
-            $page = 1;
-        }
+        $page = isset($_GET['page']) ? max(1, (int)$_GET['page']) : 1;
         if (isset($_GET['txt'])) {//增加纯文本地址列表
+            header('Content-Type: text/plain; charset=UTF-8');
             $articles = $this->MakeArticleList($maptype, $page, 1000);
             foreach ($articles as $article) {
-                echo $article['permalink'] . "\n\r<br>";
+                echo $article['permalink'] . "\n";
             }
         } else {
-            header("Content-Type: application/xml");
+            header("Content-Type: application/xml; charset=UTF-8");
             echo "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
             echo "<urlset xmlns='http://www.sitemaps.org/schemas/sitemap/0.9'>\n";
             echo "\t<url>\n";
-            echo "\t\t<loc>{$root_url}</loc>\n";
+            echo "\t\t<loc>" . htmlspecialchars($root_url, ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc>\n";
             echo "\t\t<lastmod>" . date('Y-m-d') . "</lastmod>\n";
             echo "\t\t<changefreq>daily</changefreq>\n";
             echo "\t\t<priority>1</priority>\n";
@@ -678,7 +680,7 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
             $articles = $this->MakeArticleList($maptype, $page, 1000);
             foreach ($articles as $article) {
                 echo "\t<url>\n";
-                echo "\t\t<loc>" . $article['permalink'] . "</loc>\n";
+                echo "\t\t<loc>" . htmlspecialchars($article['permalink'], ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc>\n";
                 echo "\t\t<lastmod>" . date('Y-m-d', $article['modified']) . "</lastmod>\n";
                 echo "\t\t<changefreq>monthly</changefreq>\n";
                 echo "\t\t<priority>0.5</priority>\n";
@@ -776,8 +778,8 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
     private static function cleanUp($desc)
     {
         $desc = str_replace(array("\r\n", "\r", "\n"), "", strip_tags($desc));//获取纯内容后去除换行
-        $desc = mb_substr($desc, 0, 150) . '...';//截取前150个字符
-        $desc = str_replace('"', '\"', $desc);//转义传递给json的 "
+        // 显式指定 UTF-8：Typecho 在部分环境下会将 mb_internal_encoding 设为 CP936，导致切割出非法 UTF-8
+        $desc = mb_substr($desc, 0, 150, 'UTF-8') . '...';//截取前150个字符；JSON 转义由模板的 json_encode 负责
         return $desc;
     }
 
@@ -793,58 +795,70 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
      */
     private function set($key, $cache)
     {
-        if (Helper::options()->plugin('AMP')->cacheTime > 0) {
+        $cacheTime = (int)Helper::options()->plugin('AMP')->cacheTime;
+        if ($cacheTime <= 0) {
+            return null;
+        }
+        try {
             $installDb = $this->cacheDB;
-            $time = (int)Helper::options()->plugin('AMP')->cacheTime;
-            $expire = $time * 60 * 60;
-            if (is_array($cache)) $cache = json_encode($cache);
-//            $table = $this->tablename;
-            $time = time();
-
-//            $cache = addslashes($cache);
-//            $sql = "REPLACE INTO $table  (`hash`,`cache`,`dateline`,`expire`) VALUES ('$key','$cache','$time','$expire')";
-//            $installDb->query($sql);
-
-            $installDb->query($installDb->insert($this->tablename)->rows(array("hash" => $key, "cache" => $cache, "dateline" => $time, "expire" => $expire)));//更换写入方法
-
-        } else {
+            $expire = $cacheTime * 3600;
+            if (is_array($cache)) {
+                $cache = json_encode($cache, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            }
+            // 先删后插实现跨数据库 UPSERT，避免重复 hash 触发 UNIQUE 冲突
+            $installDb->query($installDb->delete($this->tablename)->where('hash = ?', $key));
+            $installDb->query($installDb->insert($this->tablename)->rows(array(
+                'hash' => $key,
+                'cache' => $cache,
+                'dateline' => time(),
+                'expire' => $expire,
+            )));
+        } catch (Exception $e) {
             return null;
         }
     }
 
     private function del($key)
     {
-        if (Helper::options()->plugin('AMP')->cacheTime > 0) {
+        // 即使关闭缓存也允许清理，避免历史缓存无法清除
+        try {
             $installDb = $this->cacheDB;
             if (is_array($key)) {
-                foreach ($key as $k => $v) {
+                foreach ($key as $v) {
                     $this->del($v);
                 }
             } else {
                 if ($key == '*') {
-                    $installDb->query($installDb->delete($this->tablename)->where("1=1"));
+                    $installDb->query($installDb->delete($this->tablename)->where('1=1'));
                 } else {
-                    $installDb->query($installDb->delete($this->tablename)->where('hash = ?', $key)->limit(1));
+                    $installDb->query($installDb->delete($this->tablename)->where('hash = ?', $key));
                 }
             }
-        } else {
+        } catch (Exception $e) {
             return null;
         }
     }
 
     private function get($key)
     {
-        if (Helper::options()->plugin('AMP')->cacheTime > 0) {
+        if ((int)Helper::options()->plugin('AMP')->cacheTime <= 0) {
+            return null;
+        }
+        try {
             $installDb = $this->cacheDB;
-
             $condition = $installDb->select('cache', 'dateline', 'expire')->from($this->tablename)->where('hash = ?', $key);
             $row = $installDb->fetchRow($condition);
-            if (!$row) return;
-            if (time() - $row['dateline'] > $row['expire']) $this->del($key);
+            if (!$row) {
+                return null;
+            }
+            if (time() - (int)$row['dateline'] > (int)$row['expire']) {
+                $this->del($key);
+                return null;
+            }
             $cache = $row['cache'];
             $arr = json_decode($cache, true);
             return is_array($arr) ? $arr : $cache;
-        } else {
+        } catch (Exception $e) {
             return null;
         }
     }
