@@ -386,6 +386,10 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
 
     private function getArticleByCid($cid)
     {
+        // 非数字 target 不能作为整型 cid 查询：MySQL 会隐式转换，PostgreSQL 会报类型错误导致 500
+        if (!ctype_digit((string) $cid)) {
+            return array('isMarkdown' => false, 'isblank' => true);
+        }
         $select = $this->cacheDB->select()->from('table.contents')
             ->where('status = ?', "publish")->where(" password is null  ")  //2020.08.21 Fix https://github.com/holmesian/Typecho-AMP/issues/43
             ->where('cid = ?', $cid);
