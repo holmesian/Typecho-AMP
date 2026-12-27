@@ -67,7 +67,7 @@ echo json_encode($mipLd, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_
 <script src="https://mipcache.bdstatic.com/static/v1/mip-fixed/mip-fixed.js"></script>
 <script src="https://mipcache.bdstatic.com/extensions/platform/v1/mip-cambrian/mip-cambrian.js"></script>
 <?php
-if(isset($MIPpage['mipStatsToken'])){
+if(!empty($MIPpage['mipStatsToken'])){
     ?>
 <script src="https://c.mipcdn.com/static/v1/mip-stats-baidu/mip-stats-baidu.js"></script>
 <mip-stats-baidu>

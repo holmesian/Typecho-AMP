@@ -135,8 +135,9 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
                 'date' => $this->article['date']->format('Y-m-d\TH:i:s'),
                 'isMarkdown' => $this->article['isMarkdown'],
                 'imgData' => $this->GetPostImg(),//MIP页面的结果化数据可以没有图片
-//                'APPID' => Helper::options()->plugin('AMP')->baiduAPPID,//熊掌号的APPID
-                'mipStatsToken' => trim(Helper::options()->plugin('AMP')->mipStatsToken),
+                // 熊掌号已下线，保留空 APPID 以兼容模板与 JSON-LD，避免 PHP 8 报 Undefined array key
+                'APPID' => '',
+                'mipStatsToken' => trim((string) Helper::options()->plugin('AMP')->mipStatsToken),
                 'desc' => self::cleanUp($this->article['text']),
                 'publisher' => Helper::options()->title,
                 'MIPtext' => $this->MIPInit($this->article['text']),
