@@ -191,7 +191,7 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
         header('Content-Type: application/json; charset=UTF-8');
         // AMP Cache 会代理 amp-list 请求，需允许跨域读取该公开列表
         header('Access-Control-Allow-Origin: *');
-        print(json_encode($arr, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        print(json_encode($arr, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) ?: '{"items":{}}');
     }
 
 

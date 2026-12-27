@@ -73,7 +73,7 @@ if(!empty($MIPpage['mipStatsToken'])){
 <mip-stats-baidu>
     <script type="application/json">
         {
-            "token": <?php echo json_encode($MIPpage['mipStatsToken'], JSON_HEX_TAG | JSON_HEX_AMP); ?>,
+            "token": <?php echo json_encode($MIPpage['mipStatsToken'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE) ?: '""'; ?>,
             "_setCustomVar": [1, "login", "1", 2],
             "_setAutoPageview": [true]
         }
