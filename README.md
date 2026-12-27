@@ -12,6 +12,8 @@ A Typecho plugin for Google AMP / Baidu MIP
 
 点击下载[最新版][2]
 
+2026.12.27 优化图片加载：AMP 图片显式 lazyload（首图 eager），站内图片尺寸缓存化，跳过外链图片远程尺寸探测（Issue #55）。
+
 2020.09.23 修改缓存表名，修改hash字段属性，修正AMPpage中的变量名称。
 
 2020.08.21 修复私密和隐藏文章跳过的问题。

@@ -552,8 +552,8 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
     //获取图片尺寸
     private static function getSizeArr($img_url, $width = '700', $height = '400')
     {
-        // 尝试获取图片尺寸，失败时使用默认尺寸（getimagesize 失败返回 false 而非抛异常）
-        $size = @getimagesize($img_url);
+        // 仅读取站内图片尺寸，避免外链图片触发同步远程请求；失败时使用默认尺寸
+        $size = self::resolveImageSize($img_url);
         return array(
             'url' => $img_url,
             'width' => is_array($size) ? $size[0] : $width,
@@ -588,7 +588,13 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
         $text = $this->IMGsize($text);
         $text = $this->closeTags($text);
 
-        $text = str_replace('<img', '<amp-img  layout="responsive" ', $text);
+        // Issue #55：首图立即加载以优化 LCP，其余图片显式懒加载，避免几十张图片同时请求
+        $firstImage = true;
+        $text = preg_replace_callback('/<img\b/i', function ($m) use (&$firstImage) {
+            $loading = $firstImage ? 'eager' : 'lazy';
+            $firstImage = false;
+            return '<amp-img layout="responsive" loading="' . $loading . '" ';
+        }, $text);
         $text = preg_replace('/<\/img>/i', '</amp-img>', $text);
         // AMP 仅允许一个 <style amp-custom>，移除正文中的 style 标签
         $text = preg_replace('/<style\b[^>]*>.*?<\/style>/is', '', $text);
@@ -598,34 +604,54 @@ class AMP_Action extends Typecho_Widget implements Widget_Interface_Do
         return $text;
     }
 
+    /** @var array 站内图片尺寸缓存，避免同一张图被反复读取 */
+    private static $imageSizeCache = array();
+
+    /**
+     * 仅读取站内图片尺寸；外链图片直接返回 false，避免逐张发起同步 HTTP 请求阻塞页面生成
+     */
+    private static function resolveImageSize($src)
+    {
+        $siteHost = parse_url(Helper::options()->siteUrl, PHP_URL_HOST);
+        $docRoot = defined('__TYPECHO_ROOT_DIR__') ? __TYPECHO_ROOT_DIR__
+            : (isset($_SERVER['DOCUMENT_ROOT']) ? $_SERVER['DOCUMENT_ROOT'] : '');
+        $host = parse_url($src, PHP_URL_HOST);
+        if ($host && $host !== $siteHost) {
+            return false;
+        }
+        $path = $host ? parse_url($src, PHP_URL_PATH) : $src;
+        $file = realpath(rtrim($docRoot, '/') . '/' . ltrim(rawurldecode($path), '/'));
+        $root = realpath($docRoot);
+        if (!$file || !$root || strpos($file, rtrim($root, '/') . '/') !== 0 || !is_file($file)) {
+            return false;
+        }
+        if (!array_key_exists($file, self::$imageSizeCache)) {
+            self::$imageSizeCache[$file] = @getimagesize($file);
+        }
+        return self::$imageSizeCache[$file];
+    }
+
     /**
      * @param $html
      * @return string|string[]|null
-     * 修正img标签的尺寸数据
+     * 修正img标签的尺寸数据（兼容 src 非首个属性，不重复注入已有 width/height）
      */
     private function IMGsize($html)
     {
-        $html = preg_replace_callback(
-            '(<img src="(.*?)")',
+        return preg_replace_callback(
+            '/(<img\b([^>]*?)\bsrc\s*=\s*["\'])([^"\']+)(["\'][^>]*>)/i',
             function ($m) {
-                $host = parse_url($m[1], PHP_URL_HOST);
-                $siteHost = parse_url(Helper::options()->siteUrl, PHP_URL_HOST);
-                $docRoot = defined('__TYPECHO_ROOT_DIR__') ? __TYPECHO_ROOT_DIR__
-                    : (isset($_SERVER['DOCUMENT_ROOT']) ? $_SERVER['DOCUMENT_ROOT'] : '');
-                if ($host) {
-                    $url = ($host === $siteHost) ? rtrim($docRoot, '/') . parse_url($m[1], PHP_URL_PATH) : $m[1];
-                } else {
-                    $url = rtrim($docRoot, '/') . '/' . ltrim($m[1], '/');
+                if (preg_match('/\bwidth\s*=/i', $m[2]) && preg_match('/\bheight\s*=/i', $m[2])) {
+                    return $m[0];
                 }
-                $size = @getimagesize($url);
+                $size = self::resolveImageSize($m[3]);
                 $width = is_array($size) ? $size[0] : '1200';
                 $height = is_array($size) ? $size[1] : '800';
-                return "<img width=\"{$width}\" height=\"{$height}\" src=\"{$m[1]}\"";
+                $prefix = substr($m[1], 4); // 去掉 "<img"，保留 src 之前的属性片段
+                return '<img width="' . $width . '" height="' . $height . '"' . $prefix . $m[3] . $m[4];
             },
             $html
         );
-
-        return $html;
     }
 
     /**
